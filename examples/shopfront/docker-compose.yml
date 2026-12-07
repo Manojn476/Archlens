@@ -1,0 +1,8 @@
+services:
+  db:
+    image: postgres:16
+  api:
+    build: ./backend
+    depends_on: [db]
+  web:
+    build: ./frontend

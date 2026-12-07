@@ -1,0 +1,25 @@
+# Claude desktop app config
+.claude/
+
+# Uploaded projects (temporary, server-managed)
+archlens/uploads/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+env/
+
+# User corrections (personal, not part of the base model)
+archlens/data/user_labels.jsonl
+
+# OS
+.DS_Store
+Thumbs.db
