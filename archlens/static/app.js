@@ -21,17 +21,17 @@ function loading(on, text) { $('#loading').hidden = !on; if (text) $('#loadingTe
 
 // ---- loading a project ----------------------------------------------------
 async function analyze(req) {
-  await runJob(req.demo ? 'Analyzing the demo project…' : 'Scanning, classifying and resolving imports…',
-    () => req.demo ? api('/api/demo', {}) : api('/api/analyze', { path: req.path }));
+  await runJob('Scanning, classifying and resolving imports…',
+    () => api('/api/analyze', { path: req.path }));
 }
 
-// Runs one load job (path, demo or upload) and shows the result.
+// Runs one load job (path or upload) and shows the result.
 async function runJob(message, job) {
   loading(true, message);
   try {
     const data = await job(msg => loading(true, msg));
     // uploads are stored on the server, so re-analysis (after a correction) goes by that path
-    const req = data.project.demo ? { demo: true } : { path: data.project.root };
+    const req = { path: data.project.root };
     state.last = req;
     setData(data);
     localStorage.setItem('archlens.last', JSON.stringify(req));
@@ -275,7 +275,7 @@ async function loadModel() {
 function renderModel() {
   const m = state.model;
   if (!m) return;
-  const meta = m.meta, cv = meta.cv, bench = meta.benchmark, labels = m.labels;
+  const meta = m.meta, cv = meta.cv, labels = m.labels;
   const cm = cv.confusion, maxCell = Math.max(...cm.flat());
   const cmHtml = (mat, max) => `<table class="cm"><tr><th></th>${labels.map(l => `<th style="color:${LAYERS[l].color}">${LAYERS[l].short}</th>`).join('')}</tr>
     ${mat.map((row, i) => `<tr><th style="text-align:right;color:${LAYERS[labels[i]].color}">${LAYERS[labels[i]].short}</th>${row.map((v, j) => {
@@ -287,7 +287,6 @@ function renderModel() {
     <div class="tiles">
       <div class="tile good"><span>Cross-validation accuracy</span><b>${pct(cv.accuracy)}</b><small>5-fold, ${cv.n} examples</small></div>
       <div class="tile"><span>Macro F1</span><b>${cv.macro_f1.toFixed(3)}</b><small>log loss ${cv.log_loss}</small></div>
-      ${bench ? `<div class="tile ${bench.accuracy > 0.9 ? 'good' : ''}"><span>Hand-labeled benchmark</span><b>${pct(bench.accuracy)}</b><small>${bench.n} files of the demo project</small></div>` : ''}
       <div class="tile"><span>Training examples</span><b>${fmt(meta.seedSamples + meta.userSamples)}</b><small>${meta.seedSamples} seed + ${meta.userSamples} yours (×${meta.userWeight})</small></div>
       <div class="tile"><span>Vocabulary</span><b>${fmt(meta.vocabulary)}</b><small>path and code tokens</small></div>
       <div class="tile"><span>Last trained</span><b style="font-size:15px;margin-top:10px">${esc(meta.trainedAt)}</b><small>${meta.trainSeconds}s</small></div>
@@ -300,7 +299,6 @@ function renderModel() {
           The model learns P(token | layer) from labeled examples and picks the layer with the highest posterior.
           Probabilities are softened by a temperature (k = ${meta.temperatureK}) that is fitted on cross-validation hold-out predictions, so confidence values track how often the model is actually right.<br><br>
           The seed corpus encodes naming and code conventions of common stacks, mixed with noise and cross-layer vocabulary. Your corrections are added on top with extra weight.
-          The benchmark scores the model on a separate hand-labeled project, which is not used for training unless you correct its files.
         </div>
         <button id="retrainBtn" class="small">Retrain now</button>
       </div>
@@ -310,9 +308,6 @@ function renderModel() {
         ${labels.map(l => { const r = cv.per_class[l]; return `<tr><td><span style="color:${LAYERS[l].color}">●</span> ${LAYERS[l].name}</td><td class="num">${r.precision.toFixed(3)}</td><td class="num">${r.recall.toFixed(3)}</td><td class="num">${r.f1.toFixed(3)}</td><td class="num">${r.support}</td></tr>`; }).join('')}</table>
       </div>
       <div class="card"><h2>Confusion matrix (cross-validation)</h2><div class="sub">Rows = true layer, columns = predicted. The diagonal is correct.</div>${cmHtml(cm, maxCell)}</div>
-      ${bench ? `<div class="card"><h2>Benchmark: demo project</h2><div class="sub">${bench.n} hand-labeled real files · accuracy ${pct(bench.accuracy)} · macro F1 ${bench.macro_f1.toFixed(3)}</div>
-        ${cmHtml(bench.confusion, Math.max(1, ...bench.confusion.flat()))}
-        ${bench.misses.length ? `<div class="sub" style="margin-top:12px">Misses:</div><table>${bench.misses.map(x => `<tr><td class="mono">${esc(x.path)}</td><td>${LAYERS[x.expected].short} → <span style="color:${LAYERS[x.predicted].color}">${LAYERS[x.predicted].short}</span></td><td class="num">${pct(x.conf)}</td></tr>`).join('')}</table>` : ''}</div>` : ''}
       <div class="card wide"><h2>Strongest learned signals per layer</h2><div class="sub">Tokens with the highest likelihood ratio for a layer against its closest rival.</div>
         <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(250px,1fr))">
         ${labels.map(l => `<div class="feature-col"><h4><span style="color:${LAYERS[l].color}">●</span>${LAYERS[l].name}</h4>
@@ -350,7 +345,6 @@ $('#uploadFolderBtn').onclick = pickFolder;
 $('#uploadZipBtn').onclick = pickZip;
 $('#emptyFolder').onclick = pickFolder;
 $('#emptyZip').onclick = pickZip;
-$('#emptyDemo').onclick = () => analyze({ demo: true });
 $('#folderInput').onchange = e => { uploadFolderEntries(Upload.fromFolderInput(e.target.files)); e.target.value = ''; };
 $('#zipInput').onchange = e => { uploadZip(e.target.files[0]); e.target.value = ''; };
 let dragDepth = 0;

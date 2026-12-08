@@ -114,7 +114,6 @@ def run_analysis(path):
     data = analyzer.analyze(path, get_model())
     real = os.path.realpath(path)
     data["project"]["uploaded"] = real.startswith(os.path.realpath(UPLOADS) + os.sep)
-    data["project"]["demo"] = real == os.path.realpath(train.BENCH_ROOT)
     return data
 
 
@@ -190,8 +189,6 @@ class Handler(SimpleHTTPRequestHandler):
                 if not path or not os.path.isdir(path):
                     return self._json({"error": f"Folder not found on the server: {path or '(empty)'}. Use Upload folder or Upload ZIP instead."}, 400)
                 return self._json(run_analysis(path))
-            if url.path == "/api/demo":
-                return self._json(run_analysis(train.BENCH_ROOT))
             if url.path == "/api/feedback":
                 root = os.path.realpath(str(body.get("root", "")))
                 rel = str(body.get("file", ""))

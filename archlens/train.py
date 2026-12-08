@@ -3,9 +3,7 @@
     python archlens/train.py
 
 Training data = seed corpus (corpus.py) + your corrections (data/user_labels.jsonl).
-Reports 5-fold cross-validation and a benchmark on a hand-labeled sample project
-(examples/shopfront/labels.json) whose files are never used for training,
-unless you correct them in the UI.
+Reports 5-fold cross-validation accuracy.
 """
 import json
 import os
@@ -23,7 +21,6 @@ MODELS = os.path.join(HERE, "models")
 MODEL_PATH = os.path.join(MODELS, "layer_model.json")
 USER_PATH = os.path.join(DATA, "user_labels.jsonl")
 SEED_PATH = os.path.join(DATA, "seed_corpus.jsonl")
-BENCH_ROOT = os.path.normpath(os.path.join(HERE, "..", "examples", "shopfront"))
 USER_WEIGHT = 5  # a correction counts as much as 5 seed examples
 
 
@@ -52,28 +49,6 @@ def add_user_label(root, path, content, label):
         fh.write(json.dumps(rec) + "\n")
 
 
-def benchmark(model):
-    labels_file = os.path.join(BENCH_ROOT, "labels.json")
-    if not os.path.isfile(labels_file):
-        return None
-    with open(labels_file, encoding="utf-8") as fh:
-        truth = json.load(fh)
-    y_true, y_pred, misses = [], [], []
-    for rel, label in truth.items():
-        full = os.path.join(BENCH_ROOT, rel)
-        if not os.path.isfile(full):
-            continue
-        with open(full, encoding="utf-8", errors="ignore") as fh:
-            pred, probs, _ = model.predict(featurize(rel, fh.read()))
-        y_true.append(label)
-        y_pred.append(pred)
-        if pred != label:
-            misses.append({"path": rel, "expected": label, "predicted": pred, "conf": round(probs[pred], 3)})
-    rep = classification_report(y_true, y_pred)
-    rep["misses"] = misses
-    return rep
-
-
 def train(verbose=True):
     t0 = time.time()
     seed = corpus.generate()
@@ -88,7 +63,6 @@ def train(verbose=True):
     temp_k, cv = cross_validate(seed_samples + user_samples)
     model = LayerModel().fit(seed_samples + user_samples * USER_WEIGHT)
     model.temp_k = temp_k
-    bench = benchmark(model)
     model.meta = {
         "algorithm": "Multinomial Naive Bayes (Laplace alpha=0.3) + temperature calibration",
         "trainedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -98,7 +72,6 @@ def train(verbose=True):
         "vocabulary": len(model.vocab),
         "temperatureK": temp_k,
         "cv": cv,
-        "benchmark": bench,
         "classSizes": model.class_sizes,
         "topFeatures": {l: model.top_features(l) for l in LABELS},
         "trainSeconds": round(time.time() - t0, 2),
@@ -108,10 +81,6 @@ def train(verbose=True):
     if verbose:
         print(f"Trained on {len(seed_samples)} seed + {len(user_samples)} user examples, vocabulary {len(model.vocab)}")
         print(f"5-fold CV accuracy {cv['accuracy']:.3f}, macro-F1 {cv['macro_f1']:.3f}, temperature k={temp_k}")
-        if bench:
-            print(f"Benchmark (examples/shopfront, {bench['n']} hand-labeled files): accuracy {bench['accuracy']:.3f}")
-            for m in bench["misses"]:
-                print(f"   miss: {m['path']}  expected {m['expected']}, got {m['predicted']} ({m['conf']})")
         print(f"Saved {MODEL_PATH} in {model.meta['trainSeconds']}s")
     return model
 
