@@ -10,13 +10,27 @@ Needs Python 3.10+. It uses only the standard library; nothing to install.
 python archlens\server.py --open
 ```
 
-Then open http://127.0.0.1:8765 and load a project in any of these ways:
+It prints the address to open. Load a project in any of these ways:
 
 - **Upload folder**: pick a project folder in the browser's folder picker.
 - **Upload ZIP**: upload a `.zip` of the project.
 - **Drag and drop** a folder or `.zip` anywhere on the page.
 - **Analyze path**: type a folder path on the machine running the server.
-- **Demo**: the bundled sample project.
+
+## Deploy on Render
+
+The repo includes a `render.yaml` blueprint. In Render, choose **New → Blueprint** and pick this repository, or create a **Web Service** by hand with:
+
+- Runtime: Python 3
+- Build command: `python --version` (there is nothing to install)
+- Start command: `python archlens/server.py`
+
+Render serves the app over HTTPS at `https://<service-name>.onrender.com`; no port goes in the URL. On Render (or anywhere with `ARCHLENS_HOSTED=1`) the server listens on `0.0.0.0:$PORT` and runs in hosted mode:
+
+- Visitors can only **upload** a folder or ZIP. **Analyze path** (which would read folders on the server) and **Retrain** (which would change the shared model for everyone) are hidden in the UI and refused by the server.
+- Uploaded copies live on Render's temporary disk and are gone after a restart.
+
+On other hosts, set `ARCHLENS_HOSTED=1` yourself.
 
 Uploads are filtered in the browser before sending: only source files, manifests (package.json, requirements.txt …) and infrastructure files (Dockerfile, CI workflows …) are sent. `node_modules`, build output, hidden folders and files over 400 KB are skipped. The server keeps a temporary copy in `archlens/uploads/` so that corrections and re-analysis work; only the 8 most recent uploads are kept. ZIP entries that try to escape the upload folder are rejected.
 

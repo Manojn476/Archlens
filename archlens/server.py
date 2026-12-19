@@ -1,7 +1,10 @@
 """ArchLens local server (Python standard library only).
 
-    python archlens/server.py            -> http://127.0.0.1:8765
+    python archlens/server.py            -> runs locally
     python archlens/server.py --open     -> also opens the browser
+
+Hosted (ARCHLENS_HOSTED=1, or on Render): listens on 0.0.0.0:$PORT, accepts uploads only,
+and the host serves it over HTTPS at its own URL.
 """
 import argparse
 import io
@@ -30,6 +33,11 @@ STATIC = os.path.join(HERE, "static")
 UPLOADS = os.path.join(HERE, "uploads")
 MAX_BODY = 300 * 1024 * 1024  # largest accepted upload request
 KEEP_UPLOADS = 8  # older uploaded copies are deleted
+# Hosted for the public (ARCHLENS_HOSTED=1, or Render, which sets RENDER): visitors may
+# only upload. Analyzing a server path and retraining the shared model stay local-only.
+# PORT alone does not count: local launchers set it too.
+HOSTED = os.environ.get("ARCHLENS_HOSTED", "1" if os.environ.get("RENDER") else "0").strip().lower() in ("1", "true", "yes")
+LOCAL_ONLY = {"/api/analyze": "Analyzing a folder path", "/api/feedback": "Retraining the model", "/api/retrain": "Retraining the model"}
 _lock = threading.Lock()
 _model = [None]
 
@@ -162,12 +170,14 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith("/api/model"):
             return self._json(model_info(get_model()))
         if self.path.startswith("/api/config"):
-            return self._json(analyzer.upload_rules())
+            return self._json({**analyzer.upload_rules(), "hosted": HOSTED})
         return super().do_GET()
 
     def do_POST(self):
         try:
             url = urlparse(self.path)
+            if HOSTED and url.path in LOCAL_ONLY:
+                return self._json({"error": f"{LOCAL_ONLY[url.path]} is turned off on this hosted version. Use Upload folder or Upload ZIP."}, 403)
             length = int(self.headers.get("Content-Length") or 0)
             if length > MAX_BODY:
                 return self._json({"error": f"Upload is too large (limit {MAX_BODY // 2**20} MB). Remove build output or dependencies first."}, 413)
@@ -212,14 +222,20 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def main():
+    # Hosts such as Render pick the port (PORT) and terminate HTTPS in front of the app, so a
+    # hosted server listens on plain HTTP on every interface. Locally it stays on 127.0.0.1.
+    hosted = HOSTED
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8765))
+    ap.add_argument("--host", default=os.environ.get("HOST") or ("0.0.0.0" if hosted else "127.0.0.1"))
     ap.add_argument("--open", action="store_true")
     args = ap.parse_args()
     get_model()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    url = f"http://127.0.0.1:{args.port}/"
-    print(f"ArchLens running at {url}  (Ctrl+C to stop)")
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    url = f"http://{'127.0.0.1' if args.host == '0.0.0.0' else args.host}:{args.port}/"
+    print(f"ArchLens listening on {args.host}:{args.port}" if hosted else f"ArchLens running at {url}  (Ctrl+C to stop)", flush=True)
+    if HOSTED:
+        print("Hosted mode: uploads only; Analyze path and Retrain are turned off.", flush=True)
     if args.open:
         webbrowser.open(url)
     try:

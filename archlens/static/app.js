@@ -34,7 +34,7 @@ async function runJob(message, job) {
     const req = { path: data.project.root };
     state.last = req;
     setData(data);
-    localStorage.setItem('archlens.last', JSON.stringify(req));
+    if (!document.body.classList.contains('hosted')) localStorage.setItem('archlens.last', JSON.stringify(req));
     if (data.project.uploaded) toast(`Uploaded “${data.project.name}”: ${data.project.files} source files analyzed`);
   } catch (e) {
     toast(e.message, true);
@@ -225,7 +225,7 @@ function renderDetails() {
         : '<div class="muted small-note">No strong evidence; the prior decided.</div>'}
       <div class="small-note" style="margin-top:8px">Evidence = features whose learned likelihood favours this layer over the runner-up.</div>
     </section>
-    <section><h3>Teach the model</h3>
+    <section class="local-only"><h3>Teach the model</h3>
       <div class="small-note" style="margin-bottom:8px">Wrong layer? Pick the right one. The correction is stored as a labeled example and the model retrains.</div>
       <div class="teach"><select id="teachSel">${ORDER.map(l => `<option value="${l}" ${l === n.layer ? 'selected' : ''}>${LAYERS[l].name}</option>`).join('')}</select>
       <button id="teachBtn" class="small primary">Retrain</button></div>
@@ -460,7 +460,7 @@ function renderModel() {
           Probabilities are softened by a temperature (k = ${meta.temperatureK}) that is fitted on cross-validation hold-out predictions, so confidence values track how often the model is actually right.<br><br>
           The seed corpus encodes naming and code conventions of common stacks, mixed with noise and cross-layer vocabulary. Your corrections are added on top with extra weight.
         </div>
-        <button id="retrainBtn" class="small">Retrain now</button>
+        <button id="retrainBtn" class="small local-only">Retrain now</button>
       </div>
       <div class="card">
         <h2>Per-layer scores (cross-validation)</h2><div class="sub">Precision: how often a prediction of this layer is right. Recall: how many files of this layer are found.</div>
@@ -622,7 +622,13 @@ document.addEventListener('keydown', ev => {
 
 // ---- boot -------------------------------------------------------------------
 loadModel();
-try {
-  const last = JSON.parse(localStorage.getItem('archlens.last') || 'null');
-  if (last) { if (last.path) $('#pathInput').value = last.path; analyze(last); }
-} catch { /* ignore */ }
+// A hosted copy only accepts uploads, so it neither shows path or retrain controls
+// nor reopens the last project by its server path.
+fetch('/api/config').then(r => r.json()).catch(() => ({})).then(cfg => {
+  document.body.classList.toggle('hosted', !!cfg.hosted);
+  if (cfg.hosted) { localStorage.removeItem('archlens.last'); return; }
+  try {
+    const last = JSON.parse(localStorage.getItem('archlens.last') || 'null');
+    if (last) { if (last.path) $('#pathInput').value = last.path; analyze(last); }
+  } catch { /* ignore */ }
+});

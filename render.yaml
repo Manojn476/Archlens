@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: archlens
+    runtime: python
+    plan: free
+    buildCommand: python --version   # standard library only, nothing to install
+    startCommand: python archlens/server.py
+    healthCheckPath: /api/config
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: ARCHLENS_HOSTED   # uploads only: no Analyze path, no Retrain
+        value: "1"

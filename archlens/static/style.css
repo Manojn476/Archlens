@@ -94,6 +94,7 @@ code { font-family: var(--mono); font-size: .92em; }
 .upload-group { display: flex; gap: 8px; flex: none; }
 .upload-group button { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .or { color: var(--faint); font-size: 12px; flex: none; }
+body.hosted .local-only { display: none !important; }
 .path-form { display: flex; gap: 8px; flex: 1; min-width: 160px; }
 .path-form button, #demoBtn { white-space: nowrap; flex: none; }
 .scan input {
