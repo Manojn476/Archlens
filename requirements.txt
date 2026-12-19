@@ -1,0 +1,2 @@
+# ArchLens uses only the Python standard library: nothing to install.
+# This file exists so hosts that run "pip install -r requirements.txt" (Render's default) can build.

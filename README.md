@@ -22,7 +22,7 @@ It prints the address to open. Load a project in any of these ways:
 The repo includes a `render.yaml` blueprint. In Render, choose **New → Blueprint** and pick this repository, or create a **Web Service** by hand with:
 
 - Runtime: Python 3
-- Build command: `python --version` (there is nothing to install)
+- Build command: `pip install -r requirements.txt` (the file lists nothing; the app uses only the standard library)
 - Start command: `python archlens/server.py`
 
 Render serves the app over HTTPS at `https://<service-name>.onrender.com`; no port goes in the URL. On Render (or anywhere with `ARCHLENS_HOSTED=1`) the server listens on `0.0.0.0:$PORT` and runs in hosted mode:
