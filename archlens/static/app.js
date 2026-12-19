@@ -4,7 +4,7 @@ const state = { data: null, model: null, selected: null, last: null, tab: 'diagr
 const anim = new AnimView($('#anim'), $('#animWrap'), $('#caption'), $('#tooltip'), sel => select(sel));
 
 async function api(path, body) {
-  const res = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const res = await reachServer(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
   const json = await res.json().catch(() => ({ error: res.statusText }));
   if (!res.ok) throw new Error(json.error || res.statusText);
   return json;

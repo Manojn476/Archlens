@@ -37,6 +37,8 @@ KEEP_UPLOADS = 8  # older uploaded copies are deleted
 # only upload. Analyzing a server path and retraining the shared model stay local-only.
 # PORT alone does not count: local launchers set it too.
 HOSTED = os.environ.get("ARCHLENS_HOSTED", "1" if os.environ.get("RENDER") else "0").strip().lower() in ("1", "true", "yes")
+if HOSTED:
+    MAX_BODY = 50 * 1024 * 1024  # a small hosted instance (Render free: 512 MB) runs out of memory on more
 LOCAL_ONLY = {"/api/analyze": "Analyzing a folder path", "/api/feedback": "Retraining the model", "/api/retrain": "Retraining the model"}
 _lock = threading.Lock()
 _model = [None]
@@ -170,7 +172,7 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith("/api/model"):
             return self._json(model_info(get_model()))
         if self.path.startswith("/api/config"):
-            return self._json({**analyzer.upload_rules(), "hosted": HOSTED})
+            return self._json({**analyzer.upload_rules(), "hosted": HOSTED, "maxBody": MAX_BODY})
         return super().do_GET()
 
     def do_POST(self):
@@ -180,6 +182,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"error": f"{LOCAL_ONLY[url.path]} is turned off on this hosted version. Use Upload folder or Upload ZIP."}, 403)
             length = int(self.headers.get("Content-Length") or 0)
             if length > MAX_BODY:
+                self.close_connection = True  # the unread body cannot be reused
                 return self._json({"error": f"Upload is too large (limit {MAX_BODY // 2**20} MB). Remove build output or dependencies first."}, 413)
             raw = self.rfile.read(length) if length else b""
             if url.path == "/api/upload-zip":

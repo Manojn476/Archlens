@@ -83,6 +83,17 @@ function sysFamily(n) {
 }
 const sysColor = n => SYS[sysFamily(n)];
 
+// fetch() that explains a missing server instead of the browser's bare "Failed to fetch".
+async function reachServer(url, opts) {
+  try {
+    return await fetch(url, opts);
+  } catch {
+    throw new Error(location.protocol === 'file:'
+      ? 'ArchLens is open as a file, so it cannot reach its server. Run “python archlens/server.py” and open the address it prints.'
+      : 'Could not reach the ArchLens server: it stopped or restarted before answering (on a small host a very large upload can cause that). Check that it is running, reload the page and try again.');
+  }
+}
+
 function downloadBlob(name, blob) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
