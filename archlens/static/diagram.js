@@ -1,17 +1,17 @@
 // Static layered architecture diagram (SVG).
-// Rows are layers, boxes are components inside a layer, arrows are aggregated imports.
+// Columns are layers (left to right), boxes are components inside a layer, arrows are aggregated imports.
 const Diagram = (() => {
-  const GAP = 22, ROWH = 128, LEFT = 210, TOP = 86, BOXH = 58;
+  const VGAP = 18, COLGAP = 56, PAD = 16, TOP = 92, HEAD = 58, BOXH = 58;
   const NS = 'http://www.w3.org/2000/svg';
   let ctx = null; // { svg, data, opts, onSelect, L }
 
   const textW = (s, px) => s.length * px;
 
   function layout(data, opts, containerW) {
-    const rows = ORDER.filter(l => data.boxes.some(b => b.layer === l) && (opts.tests || l !== 'test'));
-    const boxes = data.boxes.filter(b => rows.includes(b.layer)).map(b => {
+    const cols = ORDER.filter(l => data.boxes.some(b => b.layer === l) && (opts.tests || l !== 'test'));
+    const boxes = data.boxes.filter(b => cols.includes(b.layer)).map(b => {
       const label = compLabel(b.comp);
-      return { ...b, label, row: rows.indexOf(b.layer), w: clamp(textW(label, 7.6) + 44, 150, 260), h: BOXH };
+      return { ...b, label, col: cols.indexOf(b.layer), w: clamp(textW(label, 7.6) + 44, 150, 250), h: BOXH };
     });
     const byId = Object.fromEntries(boxes.map(b => [b.id, b]));
     const edges = data.boxEdges.filter(e => byId[e.s] && byId[e.t]);
@@ -27,45 +27,47 @@ const Diagram = (() => {
         if (extIds.has(name)) extLinks.push({ s: b.id, t: 'ext:' + name, n });
       }));
     }
-    const byRow = rows.map((_, i) => boxes.filter(b => b.row === i).sort((a, b) => a.comp.localeCompare(b.comp)));
-    const rowW = r => r.reduce((s, b) => s + b.w, 0) + GAP * Math.max(0, r.length - 1);
-    const innerW = Math.max(containerW - LEFT - 40, ...byRow.map(rowW), 300);
-    const pack = row => { let x = LEFT + (innerW - rowW(row)) / 2; row.forEach(b => { b.x = x; x += b.w + GAP; }); };
-    byRow.forEach(pack);
-    // barycenter sweeps (Sugiyama-style) to reduce edge crossings
+    const byCol = cols.map((_, i) => boxes.filter(b => b.col === i).sort((a, b) => a.comp.localeCompare(b.comp)));
+
+    // column widths and positions; external packages get a last column of their own
+    const colW = byCol.map(c => Math.max(160, ...c.map(b => b.w)) + 2 * PAD);
+    if (ext.length) colW.push(Math.max(150, ...ext.map(e => e.w)) + 2 * PAD);
+    const gap = COLGAP;
+    const colX = [];
+    let cx = 14;
+    colW.forEach((w, i) => { colX[i] = cx; cx += w + gap; });
+    boxes.forEach(b => { b.w = colW[b.col] - 2 * PAD; b.x = colX[b.col] + PAD; });
+
+    // vertical order inside each column (barycenter sweeps, Sugiyama-style, to reduce crossings)
+    const Y0 = TOP + HEAD;
+    const colH = (c, g = VGAP) => c.reduce((s, b) => s + b.h, 0) + g * Math.max(0, c.length - 1);
+    const innerH = Math.max(...byCol.map(c => colH(c)), ext.length ? colH(ext, 10) : 0, 200);
+    const pack = (c, g = VGAP) => { let y = Y0 + (innerH - colH(c, g)) / 2; c.forEach(b => { b.y = y; y += b.h + g; }); };
+    byCol.forEach(c => pack(c));
     for (let it = 0; it < 8; it++) {
-      const seq = it % 2 ? [...byRow].reverse() : byRow;
-      seq.forEach(row => {
-        row.forEach(b => {
+      (it % 2 ? [...byCol].reverse() : byCol).forEach(c => {
+        c.forEach(b => {
           const ns = nb[b.id];
-          b.bc = ns ? ns.reduce((s, id) => s + byId[id].x + byId[id].w / 2, 0) / ns.length : b.x + b.w / 2;
+          b.bc = ns ? ns.reduce((s, id) => s + byId[id].y + byId[id].h / 2, 0) / ns.length : b.y + b.h / 2;
         });
-        row.sort((a, b) => a.bc - b.bc);
-        pack(row);
+        c.sort((a, b) => a.bc - b.bc);
+        pack(c);
       });
     }
-    const rowY = i => TOP + i * ROWH;
-    boxes.forEach(b => { b.y = rowY(b.row) + (ROWH - BOXH) / 2; });
-    const extY = TOP + rows.length * ROWH + 26;
     if (ext.length) {
+      const ec = colW.length - 1;
       ext.forEach(e => {
         const ls = extLinks.filter(l => l.t === e.id);
-        e.bc = ls.length ? ls.reduce((s, l) => s + byId[l.s].x + byId[l.s].w / 2, 0) / ls.length : 0;
+        e.bc = ls.length ? ls.reduce((s, l) => s + byId[l.s].y + byId[l.s].h / 2, 0) / ls.length : 0;
+        e.x = colX[ec] + (colW[ec] - e.w) / 2;
       });
       ext.sort((a, b) => a.bc - b.bc);
-      // wrap pills into as many rows as needed to fit the width
-      const extRows = [[]];
-      ext.forEach(e => {
-        const cur = extRows[extRows.length - 1];
-        if (cur.length && rowW([...cur, e]) > innerW) extRows.push([e]); else cur.push(e);
-      });
-      extRows.forEach((r, i) => { pack(r); r.forEach(e => { e.y = extY + i * 42; }); });
-      ext.extRows = extRows.length;
+      pack(ext, 10);
     }
     return {
-      rows, boxes, byId, edges, ext, extLinks, rowY, extY,
-      W: LEFT + innerW + 40,
-      H: TOP + rows.length * ROWH + (ext.length ? 50 + ext.extRows * 42 : 20),
+      cols, colX, colW, boxes, byId, edges, ext, extLinks,
+      W: Math.max(cx - gap + 14, 560),
+      H: Y0 + innerH + 30,
     };
   }
 
@@ -79,20 +81,18 @@ const Diagram = (() => {
   function anchors(L) {
     // spread the attachment points of several edges on one box side
     const slots = {};
-    const add = (id, side, key, x) => ((slots[id + side] ||= []).push({ key, x }));
+    const add = (id, side, key, y) => ((slots[id + side] ||= []).push({ key, y }));
     const all = [...L.edges.map(e => ({ ...e, ext: false })), ...L.extLinks.map(e => ({ ...e, ext: true }))];
     all.forEach((e, i) => {
       const s = L.byId[e.s], t = e.ext ? L.ext.find(x => x.id === e.t) : L.byId[e.t];
       e.src = s; e.dst = t; e.key = i;
-      const down = e.ext || t.row > s.row;
-      const same = !e.ext && t.row === s.row;
-      e.dir = same ? 'same' : down ? 'down' : 'up';
-      add(s.id, e.dir === 'down' ? 'B' : 'T', i, t.x + t.w / 2);
-      add(t.id, e.dir === 'down' ? 'T' : (e.dir === 'same' ? 'T' : 'B'), i, s.x + s.w / 2);
+      e.dir = e.ext || t.col > s.col ? 'right' : t.col === s.col ? 'same' : 'left';
+      add(s.id, e.dir === 'left' ? 'L' : 'R', i, t.y + t.h / 2);
+      add(t.id, e.dir === 'right' ? 'L' : 'R', i, s.y + s.h / 2);
     });
     const pos = {};
     for (const k in slots) {
-      const list = slots[k].sort((a, b) => a.x - b.x);
+      const list = slots[k].sort((a, b) => a.y - b.y);
       list.forEach((it, j) => { pos[k + ':' + it.key] = ((j + 1) / (list.length + 1) - 0.5) * 0.7; });
     }
     return { all, pos };
@@ -103,9 +103,7 @@ const Diagram = (() => {
     const L = layout(data, opts, wrap.clientWidth || 1200);
     ctx = { svg, data, opts, onSelect, L };
     svg.innerHTML = '';
-    svg.setAttribute('width', L.W);
-    svg.setAttribute('height', L.H);
-    svg.setAttribute('viewBox', `0 0 ${L.W} ${L.H}`);
+    sizeSvg(svg, L.W, L.H, opts.fit);
     const font = 'Inter, Segoe UI, system-ui, sans-serif';
     el('style', {}, svg).textContent = `
       text { font-family: ${font}; }
@@ -136,22 +134,25 @@ const Diagram = (() => {
     el('text', { x: 24, y: 34, fill: THEME.text, 'font-size': 19, 'font-weight': 700 }, svg).textContent = p.name + ' · architecture';
     el('text', { x: 24, y: 56, fill: THEME.muted, 'font-size': 12.5 }, svg).textContent =
       `${p.files} files · ${fmt(p.loc)} lines · ${p.edges} internal imports · layers assigned by a trained Naive Bayes classifier`;
-    const lg = el('g', { transform: `translate(${L.W - 330}, 28)` }, svg);
+    const lg = el('g', { transform: 'translate(24, 66)' }, svg);  // under the subtitle: wide drawings scroll sideways
     el('path', { d: 'M0,6 L34,6', stroke: THEME.muted, 'stroke-width': 2, 'marker-end': marker(THEME.muted), class: 'edge' }, lg);
     el('text', { x: 42, y: 10, fill: THEME.muted, 'font-size': 11.5 }, lg).textContent = 'depends on';
     el('path', { d: 'M120,6 L154,6', stroke: THEME.violation, 'stroke-width': 2, 'stroke-dasharray': '6 4', 'marker-end': marker(THEME.violation), fill: 'none' }, lg);
     el('text', { x: 162, y: 10, fill: THEME.muted, 'font-size': 11.5 }, lg).textContent = 'upward (layer violation)';
 
-    // layer bands
-    L.rows.forEach((layer, i) => {
-      const y = L.rowY(i), c = LAYERS[layer].color, info = data.layers[layer] || { files: 0, loc: 0 };
-      el('rect', { x: 14, y: y + 6, width: L.W - 28, height: ROWH - 12, rx: 14, fill: rgba(c, 0.045), stroke: rgba(c, 0.16) }, svg);
-      el('rect', { x: 14, y: y + 6, width: 4, height: ROWH - 12, rx: 2, fill: c }, svg);
-      el('text', { x: 34, y: y + ROWH / 2 - 4, fill: c, 'font-size': 13.5, 'font-weight': 650 }, svg).textContent = LAYERS[layer].name;
-      el('text', { x: 34, y: y + ROWH / 2 + 15, fill: THEME.muted, 'font-size': 11.5 }, svg).textContent = `${info.files} files · ${fmt(info.loc)} lines`;
+    // layer columns
+    L.cols.forEach((layer, i) => {
+      const x = L.colX[i], w = L.colW[i], c = LAYERS[layer].color, info = data.layers[layer] || { files: 0, loc: 0 };
+      el('rect', { x, y: TOP, width: w, height: L.H - TOP - 14, rx: 14, fill: rgba(c, 0.045), stroke: rgba(c, 0.16) }, svg);
+      el('rect', { x: x + 14, y: TOP, width: w - 28, height: 4, rx: 2, fill: c }, svg);
+      el('text', { x: x + PAD, y: TOP + 27, fill: c, 'font-size': 13.5, 'font-weight': 650 }, svg).textContent = LAYERS[layer].name;
+      el('text', { x: x + PAD, y: TOP + 45, fill: THEME.muted, 'font-size': 11.5 }, svg).textContent = `${info.files} files · ${fmt(info.loc)} lines`;
     });
     if (L.ext.length) {
-      el('text', { x: 34, y: L.extY + 19, fill: THEME.muted, 'font-size': 13, 'font-weight': 600 }, svg).textContent = 'External packages';
+      const i = L.colW.length - 1, x = L.colX[i];
+      el('rect', { x, y: TOP, width: L.colW[i], height: L.H - TOP - 14, rx: 14, fill: 'none', stroke: THEME.extStroke, 'stroke-opacity': 0.5, 'stroke-dasharray': '4 4' }, svg);
+      el('text', { x: x + PAD, y: TOP + 27, fill: THEME.muted, 'font-size': 13, 'font-weight': 600 }, svg).textContent = 'External packages';
+      el('text', { x: x + PAD, y: TOP + 45, fill: THEME.muted, 'font-size': 11.5 }, svg).textContent = `${L.ext.length} most imported`;
     }
 
     // edges
@@ -159,19 +160,19 @@ const Diagram = (() => {
     const eg = el('g', {}, svg);
     all.forEach(e => {
       const s = e.src, t = e.dst;
-      const so = pos[s.id + (e.dir === 'down' ? 'B' : 'T') + ':' + e.key] || 0;
-      const to = pos[t.id + (e.dir === 'down' || e.dir === 'same' ? 'T' : 'B') + ':' + e.key] || 0;
-      const x1 = s.x + s.w / 2 + so * s.w, x2 = t.x + t.w / 2 + to * t.w;
+      const so = pos[s.id + (e.dir === 'left' ? 'L' : 'R') + ':' + e.key] || 0;
+      const to = pos[t.id + (e.dir === 'right' ? 'L' : 'R') + ':' + e.key] || 0;
+      const y1 = s.y + s.h / 2 + so * s.h, y2 = t.y + t.h / 2 + to * t.h;
       let d;
-      if (e.dir === 'down') {
-        const y1 = s.y + s.h, y2 = t.y - 2, dy = Math.max(26, (y2 - y1) / 2);
-        d = `M${x1},${y1} C${x1},${y1 + dy} ${x2},${y2 - dy} ${x2},${y2}`;
-      } else if (e.dir === 'up') {
-        const y1 = s.y, y2 = t.y + t.h + 2, dy = Math.max(26, (y1 - y2) / 2);
-        d = `M${x1},${y1} C${x1},${y1 - dy} ${x2},${y2 + dy} ${x2},${y2}`;
-      } else {
-        const y = s.y, lift = 30 + Math.min(40, Math.abs(x2 - x1) * 0.12);
-        d = `M${x1},${y} C${x1},${y - lift} ${x2},${y - lift} ${x2},${y - 2}`;
+      if (e.dir === 'right') {
+        const x1 = s.x + s.w, x2 = t.x - 2, dx = Math.max(26, (x2 - x1) / 2);
+        d = `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+      } else if (e.dir === 'left') {
+        const x1 = s.x, x2 = t.x + t.w + 2, dx = Math.max(26, (x1 - x2) / 2);
+        d = `M${x1},${y1} C${x1 - dx},${y1} ${x2 + dx},${y2} ${x2},${y2}`;
+      } else {  // same layer: loop out to the right of the column
+        const x = s.x + s.w, lift = 28 + Math.min(40, Math.abs(y2 - y1) * 0.15);
+        d = `M${x},${y1} C${x + lift},${y1} ${x + lift},${y2} ${x + 2},${y2}`;
       }
       const color = e.v ? THEME.violation : e.ext ? THEME.extEdge : LAYERS[s.layer].color;
       const path = el('path', {
@@ -231,41 +232,13 @@ const Diagram = (() => {
     if (boxId) ctx.svg.querySelector(`.box[data-id="${CSS.escape(boxId)}"]`)?.classList.add('sel');
   }
 
-  function svgString() {
-    if (!ctx) return '';
-    const clone = ctx.svg.cloneNode(true);
-    clone.classList.remove('dim');
-    clone.querySelectorAll('.hl,.sel').forEach(n => n.classList.remove('hl', 'sel'));
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
-  }
-
-  function download(name, blob) {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  }
-
   function exportSvg() {
     if (!ctx) return;
-    download(ctx.data.project.name + '-architecture.svg', new Blob([svgString()], { type: 'image/svg+xml' }));
+    downloadBlob(ctx.data.project.name + '-architecture.svg', new Blob([svgMarkup(ctx.svg)], { type: 'image/svg+xml' }));
   }
 
   function exportPng() {
-    if (!ctx) return;
-    const img = new Image();
-    const url = URL.createObjectURL(new Blob([svgString()], { type: 'image/svg+xml' }));
-    img.onload = () => {
-      const scale = 2, c = document.createElement('canvas');
-      c.width = ctx.L.W * scale; c.height = ctx.L.H * scale;
-      const g = c.getContext('2d');
-      g.scale(scale, scale);
-      g.drawImage(img, 0, 0);
-      URL.revokeObjectURL(url);
-      c.toBlob(b => download(ctx.data.project.name + '-architecture.png', b), 'image/png');
-    };
-    img.src = url;
+    if (ctx) downloadSvgAsPng(svgMarkup(ctx.svg), ctx.L.W, ctx.L.H, ctx.data.project.name + '-architecture.png');
   }
 
   return { render, select, exportSvg, exportPng };

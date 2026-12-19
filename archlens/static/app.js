@@ -1,6 +1,6 @@
 // App shell: loading data, tabs, side panel, insights and model views.
 const $ = s => document.querySelector(s);
-const state = { data: null, model: null, selected: null, last: null, tab: 'diagram', byId: new Map(), boxById: new Map() };
+const state = { data: null, model: null, selected: null, last: null, tab: 'diagram', byId: new Map(), boxById: new Map(), sysById: new Map(), sysLinkById: new Map(), epById: new Map() };
 const anim = new AnimView($('#anim'), $('#animWrap'), $('#caption'), $('#tooltip'), sel => select(sel));
 
 async function api(path, body) {
@@ -55,11 +55,17 @@ function setData(d) {
   state.data = d;
   state.byId = new Map(d.nodes.map(n => [n.id, n]));
   state.boxById = new Map(d.boxes.map(b => [b.id, b]));
-  state.selected = keepSel && (state.byId.has(keepSel.id) || state.boxById.has(keepSel.id)) ? keepSel : null;
+  const sys = d.system && !d.system.error ? d.system : null;
+  state.sysById = new Map((sys?.nodes || []).map(n => [n.id, n]));
+  state.sysLinkById = new Map((sys?.links || []).map(l => [l.id, l]));
+  state.epById = new Map((sys?.endpoints || []).map(e => [e.id, e]));
+  state.selected = keepSel && (state.byId.has(keepSel.id) || state.boxById.has(keepSel.id) || state.sysById.has(keepSel.id) || state.sysLinkById.has(keepSel.id)) ? keepSel : null;
   $('#pathInput').value = d.project.uploaded ? '' : d.project.root;
   $('#empty').hidden = true;
   renderLegend();
   renderDiagram();
+  fillEndpoints();
+  renderSystem();
   anim.setData(d, { tests: $('#aTests').checked });
   if (state.selected?.type === 'file') anim.select(state.selected.id);
   renderInsights();
@@ -69,8 +75,49 @@ function setData(d) {
 
 function renderDiagram() {
   if (!state.data) return;
-  Diagram.render($('#diagram'), state.data, { tests: $('#dTests').checked, external: $('#dExt').checked }, sel => select(sel));
+  Diagram.render($('#diagram'), state.data, { tests: $('#dTests').checked, external: $('#dExt').checked, fit: $('#dFit').checked }, sel => select(sel));
   Diagram.select(state.selected?.type === 'box' ? state.selected.id : null);
+}
+
+// ---- system design ------------------------------------------------------------
+function renderSystem() {
+  if (!state.data) return;
+  const sys = state.data.system;
+  const ok = SysView.render($('#sysdiagram'), state.data, { labels: $('#sLabels').checked, fit: $('#sFit').checked }, sel => select(sel));
+  const empty = $('#sysEmpty');
+  empty.hidden = ok;
+  if (!ok) empty.textContent = sys?.error ? `The system view could not be built: ${sys.error}` : 'No runnable parts were found in this project.';
+  syncSysButtons();
+  if (state.tab !== 'system') SysView.pause();
+}
+
+const epLabel = e => `${e.method} ${e.path}`;
+function fillEndpoints() {
+  const sel = $('#sEndpoint'), sys = state.data?.system;
+  const eps = sys && !sys.error ? sys.endpoints : [];
+  const byUnit = {};
+  eps.forEach(e => (byUnit[e.unit] ||= []).push(e));
+  sel.innerHTML = eps.length ? Object.entries(byUnit).map(([u, list]) => `<optgroup label="${esc(state.sysById.get(u)?.name || u)}">${list.map(e => `<option value="${esc(e.id)}">${esc(epLabel(e))}${e.callers.length ? '' : '  (no caller)'}</option>`).join('')}</optgroup>`).join('')
+    : '<option>No endpoints found</option>';
+  sel.disabled = !eps.length;
+  $('#sTrace').disabled = !eps.length;
+  const best = eps.find(e => e.callers.length && e.touches.length) || eps.find(e => e.callers.length) || eps[0];
+  if (best) sel.value = best.id;
+}
+
+function syncSysButtons() {
+  $('#sFlow').classList.toggle('on', SysView.flowing);
+  $('#sFlow').textContent = SysView.flowing ? 'Stop animation' : 'Animate';
+  $('#sTrace').textContent = SysView.tracing ? 'Stop' : 'Trace';
+}
+
+function traceEndpoint(id) {
+  const ep = state.epById.get(id);
+  if (!ep) return;
+  if (state.tab !== 'system') showTab('system');
+  $('#sEndpoint').value = id;
+  if (!SysView.startTrace(ep, syncSysButtons)) toast('Nothing to trace for this endpoint', true);
+  syncSysButtons();
 }
 
 // ---- selection --------------------------------------------------------------
@@ -78,6 +125,7 @@ function select(sel) {
   state.selected = sel;
   if (sel) setSide(true); // a selection shows its details, so open the panel if it was hidden
   Diagram.select(sel?.type === 'box' ? sel.id : sel?.type === 'file' ? boxOf(sel.id) : null);
+  SysView.select(sel?.type === 'sys' ? sel : null);
   anim.select(sel?.type === 'file' ? sel.id : null);
   renderDetails();
 }
@@ -118,6 +166,9 @@ function renderDetails() {
   const d = state.data;
   if (!d) { box.innerHTML = ''; return; }
   const sel = state.selected;
+  if (sel?.type === 'sys') { box.innerHTML = sysNodeHtml(state.sysById.get(sel.id)); wireSysPanel(box); return; }
+  if (sel?.type === 'syslink') { box.innerHTML = sysLinkHtml(state.sysLinkById.get(sel.id)); wireSysPanel(box); return; }
+  if (!sel && state.tab === 'system' && d.system && !d.system.error) { box.innerHTML = sysSummaryHtml(d.system); wireSysPanel(box); return; }
   if (!sel) {
     box.innerHTML = `<section><h3>Technology stack</h3>${techHtml(d.tech)}</section>
       <section><h3>Most depended-on files</h3>${d.insights.hotspots.length
@@ -183,6 +234,101 @@ function renderDetails() {
       ${n.externals.length ? `<div class="chips" style="margin-top:8px">${n.externals.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}</section>
     <section><h3>Imported by (${ins.length})</h3>${ins.length ? `<ul class="flist">${ins.map(e => fileItem(e.s)).join('')}</ul>` : '<div class="muted small-note">Nothing imports this file.</div>'}</section>`;
   $('#teachBtn').onclick = () => teach(n.id, $('#teachSel').value);
+}
+
+// ---- side panel: system design -----------------------------------------------------
+function fileRef(file, line) {
+  if (!file) return '';
+  const label = esc(file) + (line ? ':' + line : '');
+  return state.byId.has(file) ? `<a data-file="${esc(file)}">${label}</a>` : `<span>${label}</span>`;
+}
+function evidenceHtml(list) {
+  if (!list?.length) return '<div class="muted small-note">No direct evidence recorded.</div>';
+  return `<ul class="ev">${list.map(e => `<li>${esc(e.text)}${e.file ? `<span class="src">${fileRef(e.file, e.line)}</span>` : ''}</li>`).join('')}</ul>`;
+}
+const sysName = id => esc(state.sysById.get(id)?.name || id);
+function sysChip(id) {
+  const n = state.sysById.get(id);
+  return n ? `<span data-sys="${esc(id)}" style="color:${sysColor(n)};border-color:${rgba(sysColor(n), .45)}">${esc(n.name)}</span>` : '';
+}
+function epItem(e) {
+  return `<li data-ep="${esc(e.id)}" title="Trace this request"><span class="meth ${esc(e.method)}">${esc(e.method)}</span><span class="p">${esc(e.path)}</span>
+    <span class="n">${e.callers.length ? e.callers.length + ' caller' + (e.callers.length > 1 ? 's' : '') : '–'}</span></li>`;
+}
+function linkRow(l, other) {
+  const n = state.sysById.get(other);
+  return `<li data-link="${esc(l.id)}"><span class="dot" style="background:${n ? sysColor(n) : '#64748b'}"></span>${esc(n?.name || other)}<span class="muted">${esc(l.label)}${l.unresolved ? ' · inferred' : ''}</span></li>`;
+}
+function badgeHtml(n) {
+  const c = sysColor(n);
+  return `<span class="badge" style="color:${c};border-color:${rgba(c, .5)};background:${rgba(c, .1)}">${esc(n.kindName || n.sub || n.kind)}</span>`;
+}
+
+function sysNodeHtml(n) {
+  if (!n) return '';
+  const sys = state.data.system;
+  const outs = sys.links.filter(l => l.s === n.id), ins = sys.links.filter(l => l.t === n.id);
+  const head = `<section><div class="d-title">${esc(n.name)}</div>${n.dir != null ? `<div class="d-path">${esc(n.dir || '(project root)')}</div>` : ''}
+    <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${badgeHtml(n)}${n.sub && n.type !== 'resource' ? `<span class="muted" style="font-size:12px">${esc(n.sub)}</span>` : ''}</div>`;
+  if (n.type === 'unit') {
+    const total = Object.values(n.layers || {}).reduce((a, b) => a + b, 0) || 1;
+    const mix = ORDER.filter(l => n.layers?.[l]).map(l => `<div style="width:${n.layers[l] / total * 100}%;background:${LAYERS[l].color}" title="${LAYERS[l].name}: ${n.layers[l]}"></div>`).join('');
+    const eps = sys.endpoints.filter(e => e.unit === n.id);
+    return head + `<div class="kv"><div><span>Files</span><b>${n.files.length}</b></div><div><span>Lines</span><b>${fmt(n.loc)}</b></div>
+        <div><span>Routes</span><b>${n.routes.length}</b></div><div><span>Calls</span><b>${n.calls}</b></div></div>
+        ${n.tags?.length ? `<div class="chips" style="margin-top:8px">${n.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
+        ${n.ports?.length ? `<div class="small-note" style="margin-top:6px">Ports: ${n.ports.join(', ')}</div>` : ''}</section>
+      <section><h3>Why it is here</h3>${evidenceHtml(n.evidence)}${n.implied ? '<div class="small-note" style="margin-top:6px">Implied: the code defines background tasks, but no separate process is declared for them.</div>' : ''}</section>
+      ${mix ? `<section><h3>Layer mix (classifier)</h3><div class="layer-mix">${mix}</div><div class="small-note">${ORDER.filter(l => n.layers?.[l]).map(l => `${LAYERS[l].short} ${n.layers[l]}`).join(' · ')}</div></section>` : ''}
+      ${eps.length ? `<section><h3>Endpoints (${eps.length}) · click to trace</h3><ul class="eplist">${eps.map(epItem).join('')}</ul></section>` : ''}
+      <section><h3>Talks to (${outs.length})</h3>${outs.length ? `<ul class="flist">${outs.map(l => linkRow(l, l.t)).join('')}</ul>` : '<div class="muted small-note">Nothing outgoing.</div>'}</section>
+      <section><h3>Called by (${ins.length})</h3>${ins.length ? `<ul class="flist">${ins.map(l => linkRow(l, l.s)).join('')}</ul>` : '<div class="muted small-note">Nothing incoming.</div>'}</section>
+      ${n.libraries?.length ? `<section><h3>Shared code it imports</h3><div class="chips">${n.libraries.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div></section>` : ''}`;
+  }
+  if (n.type === 'resource') {
+    const eps = sys.endpoints.filter(e => e.touches.includes(n.id));
+    return head + `${n.sub ? `<div class="small-note" style="margin-top:6px">${esc(n.sub)}</div>` : ''}</section>
+      <section><h3>How it was found</h3>${evidenceHtml(n.evidence)}</section>
+      <section><h3>Used by (${ins.length})</h3>${ins.length ? `<ul class="flist">${ins.map(l => linkRow(l, l.s)).join('')}</ul>` : '<div class="muted small-note">Configured, but no code was found using it.</div>'}</section>
+      ${outs.length ? `<section><h3>Forwards to</h3><ul class="flist">${outs.map(l => linkRow(l, l.t)).join('')}</ul></section>` : ''}
+      ${eps.length ? `<section><h3>Endpoints that reach it (${eps.length})</h3><ul class="eplist">${eps.map(epItem).join('')}</ul></section>` : ''}`;
+  }
+  return head + `</section><section><h3>Enters through</h3><ul class="flist">${outs.map(l => linkRow(l, l.t)).join('')}</ul></section>`;
+}
+
+function sysLinkHtml(l) {
+  if (!l) return '';
+  const eps = (l.endpoints || []);
+  return `<section><div class="d-title">${sysName(l.s)} → ${sysName(l.t)}</div>
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><span class="badge" style="color:var(--accent-text);border-color:var(--accent-line)">${esc(l.label)}</span>
+      ${l.async ? '<span class="chip">asynchronous</span>' : ''}${l.unresolved ? '<span class="chip" title="Not every request on this arrow matched a route">inferred</span>' : ''}</div>
+      ${l.via?.length ? `<div class="small-note" style="margin-top:8px">Passes through to: ${l.via.map(sysName).join(', ')}</div>` : ''}
+      <div class="chips" style="margin-top:8px"><span class="chip linkish" data-sys="${esc(l.s)}">${sysName(l.s)}</span><span class="chip linkish" data-sys="${esc(l.t)}">${sysName(l.t)}</span></div></section>
+    ${eps.length ? `<section><h3>Requests (${eps.length})</h3><ul class="eplist">${eps.map(x => { const [m, ...rest] = x.split(' '); return `<li><span class="meth ${esc(m)}">${esc(m)}</span><span class="p">${esc(rest.join(' '))}</span></li>`; }).join('')}</ul></section>` : ''}
+    <section><h3>Evidence</h3>${evidenceHtml(l.evidence)}</section>`;
+}
+
+function checkHtml(c) {
+  return `<div class="check ${c.level}"><b>${esc(c.title)}</b><div class="d">${esc(c.detail)}</div>
+    ${c.refs.length ? `<div class="refs">${c.refs.map(sysChip).join('')}</div>` : ''}
+    ${c.items.length ? `<details><summary>${c.items.length} place${c.items.length > 1 ? 's' : ''}</summary><div class="items">${c.items.map(i => `<div>${esc(i.text)} · ${fileRef(i.file, i.line)}</div>`).join('')}</div></details>` : ''}</div>`;
+}
+
+function sysSummaryHtml(sys) {
+  const warn = sys.checks.filter(c => c.level === 'warn').length;
+  const sm = sys.summary;
+  return `<section><h3>System at a glance</h3>
+      <div class="kv"><div><span>Parts</span><b>${sm.units}</b></div><div><span>Stores</span><b>${sys.nodes.filter(n => n.tier === 'data' || n.tier === 'messaging').length}</b></div>
+        <div><span>External</span><b>${sys.nodes.filter(n => n.tier === 'external').length}</b></div><div><span>Routes</span><b>${sm.endpoints}</b></div></div>
+      <div class="small-note" style="margin-top:8px">${sm.totalCalls ? `${sm.matchedCalls} of ${sm.totalCalls} client calls matched to a route. ` : ''}Boxes come from manifests, Dockerfiles, docker-compose and Procfiles; their roles from the frameworks used and the classifier's layer mix. Click anything to see the evidence.</div></section>
+    <section><h3>Design review · ${warn} to look at</h3>${sys.checks.length ? sys.checks.map(checkHtml).join('') : '<div class="none">Nothing to flag.</div>'}</section>
+    ${sys.libraries.length ? `<section><h3>Shared libraries (not drawn)</h3><ul class="flist">${sys.libraries.map(x => `<li><span class="dot" style="background:var(--faint)"></span>${esc(x.dir)}<span class="muted">${x.usedBy.join(', ') || 'unused'}</span></li>`).join('')}</ul></section>` : ''}`;
+}
+
+function wireSysPanel(root) {
+  root.querySelectorAll('[data-sys]').forEach(e => e.onclick = ev => { ev.stopPropagation(); select({ type: 'sys', id: e.dataset.sys }); });
+  root.querySelectorAll('[data-link]').forEach(e => e.onclick = () => select({ type: 'syslink', id: e.dataset.link }));
+  root.querySelectorAll('[data-ep]').forEach(e => e.onclick = () => traceEndpoint(e.dataset.ep));
 }
 
 function techHtml(tech) {
@@ -264,7 +410,21 @@ function renderInsights() {
         <ul class="flist">${ins.orphans.map(id => fileItem(id)).join('')}</ul></div>` : ''}
       <div class="card"><h2>Largest files</h2><div class="sub">By non-empty lines.</div>
         <ul class="flist">${ins.largest.map(l => fileItem(l.id, l.loc + ' ln')).join('')}</ul></div>
+      ${systemInsightsHtml(d.system)}
     </div>`;
+  wireSysPanel($('#insights'));
+}
+
+function systemInsightsHtml(sys) {
+  if (!sys || sys.error) return '';
+  const name = id => esc(state.sysById.get(id)?.name || id);
+  return `<div class="card wide"><h2>System design review</h2><div class="sub">Rule-based checks on the runtime picture (System design tab).</div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px">${sys.checks.map(checkHtml).join('') || '<div class="none">Nothing to flag.</div>'}</div></div>
+    ${sys.endpoints.length ? `<div class="card wide"><h2>API endpoints (${sys.endpoints.length})</h2><div class="sub">Routes found in server code, the client calls matched to them, and the data stores each one reaches through its imports. Click a row to trace it.</div>
+      <table><tr><th>Method</th><th>Path</th><th>Service</th><th>Called by</th><th>Reaches</th><th>Defined in</th></tr>
+      ${sys.endpoints.map(e => `<tr class="click" data-ep="${esc(e.id)}"><td><span class="meth ${esc(e.method)}">${esc(e.method)}</span></td><td class="mono">${esc(e.path)}</td><td>${name(e.unit)}</td>
+        <td>${[...new Set(e.callers.map(c => c.unit))].map(name).join(', ') || '<span class="muted">–</span>'}</td><td>${e.touches.map(name).join(', ') || '<span class="muted">–</span>'}</td>
+        <td class="mono">${esc(e.file)}:${e.line}</td></tr>`).join('')}</table></div>` : ''}`;
 }
 
 // ---- model tab --------------------------------------------------------------
@@ -328,6 +488,9 @@ function showTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
   $('#empty').hidden = !!state.data || name === 'model';
   if (name === 'animated' && state.data) { anim.resize(); if (!anim.fitted) anim.fit(); anim.start(); } else anim.stop();
+  if (name === 'diagram' && state.data) renderDiagram();  // a hidden tab has no size to fit to
+  if (name === 'system' && state.data) { renderSystem(); SysView.resume(); } else SysView.pause();
+  if (state.data && !state.selected) renderDetails();
 }
 document.querySelectorAll('.tabs > button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
@@ -364,10 +527,27 @@ window.addEventListener('drop', async ev => {
 });
 $('#dTests').onchange = renderDiagram;
 $('#dExt').onchange = renderDiagram;
+$('#dFit').onchange = renderDiagram;
 $('#exportSvg').onclick = () => Diagram.exportSvg();
 $('#exportPng').onclick = () => Diagram.exportPng();
 let resizeTimer;
 new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => state.tab === 'diagram' && renderDiagram(), 150); }).observe($('#diagramWrap'));
+let sysResizeTimer, sysW = 0, sysH = 0;
+new ResizeObserver(entries => {
+  const { width, height } = entries[0].contentRect;
+  if (Math.abs(width - sysW) < 8 && Math.abs(height - sysH) < 8) return;
+  sysW = width; sysH = height;
+  clearTimeout(sysResizeTimer);
+  sysResizeTimer = setTimeout(() => state.tab === 'system' && !SysView.tracing && renderSystem(), 150);
+}).observe($('#sysWrap'));
+SysView.setCaption($('#sysCaption'));
+$('#sFlow').onclick = () => { SysView.flowing ? SysView.stopFlow() : SysView.startFlow(); syncSysButtons(); };
+$('#sTrace').onclick = () => { if (SysView.tracing) { SysView.stopTrace(); syncSysButtons(); } else traceEndpoint($('#sEndpoint').value); };
+$('#sEndpoint').onchange = () => { if (SysView.tracing) traceEndpoint($('#sEndpoint').value); };
+$('#sLabels').onchange = renderSystem;
+$('#sFit').onchange = renderSystem;
+$('#sExportSvg').onclick = () => SysView.exportSvg();
+$('#sExportPng').onclick = () => SysView.exportPng();
 
 const playBtn = $('#aPlay');
 playBtn.onclick = () => { anim.playing = !anim.playing; playBtn.textContent = anim.playing ? 'Pause' : 'Play'; };
@@ -394,7 +574,7 @@ document.querySelectorAll('[data-theme-set]').forEach(b => b.onclick = () => {
   applyTheme(b.dataset.themeSet);
   syncThemeButtons();
   anim.recolor();
-  if (state.data) { renderLegend(); renderDiagram(); renderInsights(); renderDetails(); }
+  if (state.data) { renderLegend(); renderDiagram(); renderSystem(); renderInsights(); renderDetails(); }
   renderModel();
 });
 syncThemeButtons();
@@ -436,7 +616,7 @@ $('#sideToggle').onclick = () => setSide(document.body.classList.contains('side-
 })();
 document.addEventListener('keydown', ev => {
   if (ev.target.matches('input, select, textarea')) return;
-  if (ev.key === 'Escape') { anim.stopTrace(); $('#aTrace').textContent = 'Trace flow'; select(null); }
+  if (ev.key === 'Escape') { anim.stopTrace(); $('#aTrace').textContent = 'Trace flow'; SysView.stopTrace(); syncSysButtons(); select(null); }
   if (ev.key === ' ' && state.tab === 'animated') { ev.preventDefault(); playBtn.click(); }
 });
 

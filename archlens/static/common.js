@@ -32,10 +32,19 @@ const THEMES = {
     accentRgb: '79,107,237', badRgb: '220,38,38', cellInk: '#ffffff', cellText: '#334155',
   },
 };
+// system design view: one color per family of box
+const SYS_PALETTES = {
+  dark:  { users: '#cbd5e1', client: '#60a5fa', service: '#34d399', worker: '#2dd4bf', edge: '#a78bfa', database: '#fbbf24',
+           cache: '#fb7185', queue: '#f472b6', search: '#22d3ee', storage: '#fb923c', external: '#94a3b8' },
+  light: { users: '#475569', client: '#2563eb', service: '#059669', worker: '#0d9488', edge: '#7c3aed', database: '#d97706',
+           cache: '#e11d48', queue: '#db2777', search: '#0891b2', storage: '#ea580c', external: '#64748b' },
+};
 let THEME = THEMES.dark;
+let SYS = SYS_PALETTES.dark;
 function applyTheme(name) {
   if (!THEMES[name]) name = 'dark';
   THEME = THEMES[name];
+  SYS = SYS_PALETTES[name];
   for (const k in LAYERS) LAYERS[k].color = PALETTES[name][k];
   document.documentElement.dataset.theme = name;
   localStorage.setItem('archlens.theme', name);
@@ -64,4 +73,56 @@ function compLabel(comp) {
   if (comp === '(root)') return 'root';
   const parts = comp.split('/');
   return parts.length > 2 ? '…/' + parts.slice(-2).join('/') : comp;
+}
+
+// family of a system-design box: picks its color, shape and icon
+function sysFamily(n) {
+  if (n.type === 'actor') return 'users';
+  if (n.type === 'unit') return n.kind === 'worker' ? 'worker' : ['client', 'mobile', 'desktop', 'fullstack'].includes(n.kind) ? 'client' : 'service';
+  return SYS[n.kind] ? n.kind : 'external';
+}
+const sysColor = n => SYS[sysFamily(n)];
+
+function downloadBlob(name, blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// serialize an SVG element (without hover / selection state) and download it as SVG or a 2x PNG
+// draw at natural size, or scaled down (never up) so the whole drawing fits its scroll container
+function sizeSvg(svg, W, H, fit) {
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const wrap = svg.parentElement;
+  const k = fit && wrap.clientWidth ? Math.min(1, (wrap.clientWidth - 2) / W, (wrap.clientHeight - 2) / H) : 1;
+  svg.setAttribute('width', Math.floor(W * k));
+  svg.setAttribute('height', Math.floor(H * k));
+  svg.classList.toggle('fitted', k < 1);
+}
+
+function svgMarkup(svg, strip = '') {
+  const clone = svg.cloneNode(true);
+  const vb = (svg.getAttribute('viewBox') || '').split(' ');  // export at full size, whatever the zoom on screen
+  if (vb.length === 4) { clone.setAttribute('width', vb[2]); clone.setAttribute('height', vb[3]); }
+  clone.classList.remove('fitted');
+  clone.classList.remove('dim', 'tracing');
+  clone.querySelectorAll('.hl,.sel,.seen').forEach(n => n.classList.remove('hl', 'sel', 'seen'));
+  if (strip) clone.querySelectorAll(strip).forEach(n => n.remove());
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
+}
+function downloadSvgAsPng(markup, w, h, name) {
+  const img = new Image();
+  const url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml' }));
+  img.onload = () => {
+    const scale = 2, c = document.createElement('canvas');
+    c.width = w * scale; c.height = h * scale;
+    const g = c.getContext('2d');
+    g.scale(scale, scale);
+    g.drawImage(img, 0, 0);
+    URL.revokeObjectURL(url);
+    c.toBlob(b => downloadBlob(name, b), 'image/png');
+  };
+  img.src = url;
 }

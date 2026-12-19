@@ -18,6 +18,7 @@ const Upload = (() => {
     if (rules.codeExt.has(ext)) return !name.endsWith('.min.js') && !name.endsWith('.d.ts');
     if (rules.names.has(name) || ext === '.tf') return true;
     const low = rel.toLowerCase();
+    if (ext === '.conf' && low.includes('nginx')) return true;
     return (ext === '.yml' || ext === '.yaml') && (low.startsWith('.github/workflows/') || low.includes('k8s/') || low.includes('kubernetes/'));
   }
 

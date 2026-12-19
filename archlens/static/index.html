@@ -38,6 +38,7 @@
 
 <nav class="tabs" role="tablist">
   <button data-tab="diagram" class="active">Diagram</button>
+  <button data-tab="system">System design</button>
   <button data-tab="animated">Animated</button>
   <button data-tab="insights">Insights</button>
   <button data-tab="model">Model</button>
@@ -63,6 +64,7 @@
         <div class="spacer"></div>
         <label class="chk"><input type="checkbox" id="dTests"> Tests</label>
         <label class="chk"><input type="checkbox" id="dExt" checked> External packages</label>
+        <label class="chk" title="Scale the diagram so every column fits the window"><input type="checkbox" id="dFit" checked> Fit to screen</label>
         <div class="export-group" title="Download the diagram">
           <span class="export-label"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M6 10l6 6 6-6M4 20h16"/></svg>Export</span>
           <button id="exportSvg">SVG</button>
@@ -70,6 +72,30 @@
         </div>
       </div>
       <div id="diagramWrap" class="canvas-wrap"><svg id="diagram" xmlns="http://www.w3.org/2000/svg"></svg></div>
+    </div>
+
+    <div id="tab-system" class="tab">
+      <div class="toolbar">
+        <button id="sFlow" class="small" title="Animate traffic along every connection">Animate</button>
+        <div class="trace-group">
+          <select id="sEndpoint" title="Pick a request to follow step by step"></select>
+          <button id="sTrace" class="small accent" title="Follow the request through the system">Trace</button>
+        </div>
+        <label class="chk"><input type="checkbox" id="sLabels" checked> Labels</label>
+        <label class="chk" title="Scale the diagram so every column fits the window"><input type="checkbox" id="sFit" checked> Fit to screen</label>
+        <div class="spacer"></div>
+        <span class="hint">Runtime view from manifests, Docker, routes and imports · click a box or arrow for evidence</span>
+        <div class="export-group" title="Download the system design">
+          <span class="export-label"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M6 10l6 6 6-6M4 20h16"/></svg>Export</span>
+          <button id="sExportSvg">SVG</button>
+          <button id="sExportPng">PNG</button>
+        </div>
+      </div>
+      <div class="sys-stage">
+        <div id="sysWrap" class="canvas-wrap"><svg id="sysdiagram" xmlns="http://www.w3.org/2000/svg"></svg>
+          <div id="sysEmpty" class="sys-empty" hidden></div></div>
+        <div id="sysCaption" class="caption"></div>
+      </div>
     </div>
 
     <div id="tab-animated" class="tab">
@@ -129,6 +155,7 @@
 <script src="common.js"></script>
 <script src="upload.js"></script>
 <script src="diagram.js"></script>
+<script src="sysdesign.js"></script>
 <script src="anim.js"></script>
 <script src="app.js"></script>
 </body>

@@ -11,8 +11,10 @@ import posixpath
 import re
 import sys
 import time
+import traceback
 from collections import Counter, defaultdict
 
+import sysdesign
 import techdb
 from model import featurize
 
@@ -58,7 +60,10 @@ PY_STDLIB = set(getattr(sys, "stdlib_module_names", ())) | {"__future__"}
 MARKER_NAMES = {
     "Dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml", "Jenkinsfile",
     "Procfile", "Chart.yaml", "vercel.json", "netlify.toml", "serverless.yml", "nginx.conf", ".gitlab-ci.yml",
-    "schema.prisma",
+    "schema.prisma", "fly.toml", "render.yaml", "render.yml", "wrangler.toml", "railway.json", "Caddyfile",
+    # config templates: they name databases, brokers and service URLs (real .env files are never read)
+    ".env.example", ".env.sample", ".env.template", ".env.dist", "application.yml", "application.yaml",
+    "application.properties", "appsettings.json", "database.yml", "config.yml", "config.yaml", "settings.yml",
 }
 
 
@@ -75,6 +80,8 @@ def wanted(rel):
     if name in techdb.MANIFESTS or name in MARKER_NAMES or ext == ".tf":
         return True
     low = rel.lower()
+    if ext == ".conf" and "nginx" in low:
+        return True
     return ext in (".yml", ".yaml") and (low.startswith(".github/workflows/") or "k8s/" in low or "kubernetes/" in low)
 
 
@@ -540,9 +547,16 @@ def analyze(root, model):
     for n in nodes.values():
         langs[n["lang"]] += n["loc"]
 
+    name = os.path.basename(root.rstrip("\\/")) or root
+    try:
+        system = sysdesign.build(root, files, others, contents, nodes, edge_list, lambda rel: read(root, rel), name)
+    except Exception as exc:  # arbitrary repositories: never lose the code view over the system view
+        traceback.print_exc()
+        system = {"error": f"{type(exc).__name__}: {exc}"}
+
     return {
         "project": {
-            "name": os.path.basename(root.rstrip("\\/")) or root,
+            "name": name,
             "root": root,
             "files": len(nodes),
             "loc": sum(n["loc"] for n in nodes.values()),
@@ -562,4 +576,5 @@ def analyze(root, model):
         "externals": [{"name": k, "count": v, "tech": (techdb.lookup(k) or [None])[0]} for k, v in ext_counter.most_common(40)],
         "tech": techdb.detect(root, files + others, list(ext_counter)),
         "insights": insights,
+        "system": system,
     }
